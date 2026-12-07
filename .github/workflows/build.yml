@@ -1,0 +1,23 @@
+name: Build Windows exe
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+jobs:
+  build:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.13"
+      - name: Install packages
+        run: |
+          pip install --only-binary=:all: pillow pyinstaller customtkinter certifi
+      - name: Build exe
+        run: |
+          pyinstaller --noconfirm --onefile --windowed --name "Aperture Studio" --collect-all customtkinter --icon aperture.ico --add-data "aperture.ico;." photo_tool.py
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ApertureStudio-Windows
+          path: dist/Aperture Studio.exe
