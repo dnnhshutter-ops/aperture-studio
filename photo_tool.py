@@ -40,23 +40,72 @@ UPDATE_URL = ""
 EXTS = (".jpg", ".jpeg", ".png", ".tif", ".tiff", ".webp")
 PRESET_SIZES = {"5x7": (5, 7), "8x12": (8, 12), "12x18": (12, 18), "18x24": (18, 24)}
 DPIS = (72, 100, 300)
-if sys.platform == "win32":
-    _FD = os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts")
-    FONTS = {
-        "Helvetica": os.path.join(_FD, "arial.ttf"),
-        "Arial": os.path.join(_FD, "arial.ttf"),
-        "Times": os.path.join(_FD, "times.ttf"),
-        "Georgia": os.path.join(_FD, "georgia.ttf"),
-        "Courier": os.path.join(_FD, "cour.ttf"),
-    }
-else:
-    FONTS = {
-        "Helvetica": "/System/Library/Fonts/Helvetica.ttc",
-        "Arial": "/System/Library/Fonts/Supplemental/Arial.ttf",
-        "Times": "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
-        "Georgia": "/System/Library/Fonts/Supplemental/Georgia.ttf",
-        "Courier": "/System/Library/Fonts/Supplemental/Courier New.ttf",
-    }
+FONTS = {
+    "Helvetica": "/System/Library/Fonts/Helvetica.ttc",
+    "Arial": "/System/Library/Fonts/Supplemental/Arial.ttf",
+    "Times": "/System/Library/Fonts/Supplemental/Times New Roman.ttf",
+    "Georgia": "/System/Library/Fonts/Supplemental/Georgia.ttf",
+    "Courier": "/System/Library/Fonts/Supplemental/Courier New.ttf",
+}
+
+# ---- fonts installed on this computer (found by a background scan at start-up)
+SYSTEM_FONTS = {}                    # display name -> (file path, face index)
+FONT_SCAN_DONE = threading.Event()
+_REGULAR_STYLES = {"", "regular", "book", "roman", "normal"}
+
+
+def _font_dirs():
+    home = os.path.expanduser("~")
+    if sys.platform == "darwin":
+        return ["/System/Library/Fonts", "/Library/Fonts", os.path.join(home, "Library", "Fonts")]
+    if sys.platform.startswith("win"):
+        return [os.path.join(os.environ.get("WINDIR", r"C:\Windows"), "Fonts"),
+                os.path.join(os.environ.get("LOCALAPPDATA", ""), "Microsoft", "Windows", "Fonts")]
+    return ["/usr/share/fonts", "/usr/local/share/fonts",
+            os.path.join(home, ".fonts"), os.path.join(home, ".local", "share", "fonts")]
+
+
+def scan_system_fonts():
+    """Fill SYSTEM_FONTS with every .ttf/.otf/.ttc font installed on this computer."""
+    found = {}
+    try:
+        for d in _font_dirs():
+            if not d or not os.path.isdir(d):
+                continue
+            for root, _, files in os.walk(d):
+                for fn in files:
+                    low = fn.lower()
+                    if fn.startswith(".") or not low.endswith((".ttf", ".otf", ".ttc", ".otc")):
+                        continue
+                    p = os.path.join(root, fn)
+                    for idx in range(64 if low.endswith((".ttc", ".otc")) else 1):
+                        try:
+                            fam, sty = ImageFont.truetype(p, 12, index=idx).getname()
+                        except Exception:
+                            break
+                        if not fam or fam.startswith("."):
+                            continue
+                        name = fam if (sty or "").strip().lower() in _REGULAR_STYLES else f"{fam} {sty}"
+                        found.setdefault(name, (p, idx))
+    except Exception:
+        pass
+    SYSTEM_FONTS.update(found)
+    FONT_SCAN_DONE.set()
+
+
+def font_display(name):
+    """'file:/a/b/My Font.ttf' -> 'My Font' ; normal names unchanged."""
+    if name.startswith("file:"):
+        return os.path.splitext(os.path.basename(name[5:]))[0]
+    return name
+
+
+def all_font_names():
+    names = {n for n, p in FONTS.items() if os.path.exists(p)} | set(SYSTEM_FONTS)
+    return sorted(names, key=str.lower)
+
+
+threading.Thread(target=scan_system_fonts, daemon=True).start()
 
 BG, PANEL, ROW = "#101010", "#161616", "#1e1e1e"
 GREY, GREY_H = "#2a2a2a", "#363636"
@@ -93,6 +142,11 @@ TR = {
     "top_bottom": ("Top - Bottom", "အပေါ် - အောက်", "บน - ล่าง", "上 - 下"),
     "text_wm": ("Text Watermark", "စာသား ဝါတာမတ်", "ลายน้ำข้อความ", "テキスト透かし"),
     "enter_text": ("Enter any text", "စာသား ရိုက်ထည့်ပါ", "พิมพ์ข้อความ", "テキストを入力"),
+    "font_pick": ("Choose Font", "ဖောင့် ရွေးမည်", "เลือกฟอนต์", "フォントを選択"),
+    "font_search": ("Search fonts...", "ဖောင့် ရှာရန်...", "ค้นหาฟอนต์...", "フォントを検索..."),
+    "font_file": ("Add font file...", "ဖောင့်ဖိုင် ထည့်မည်...", "เพิ่มไฟล์ฟอนต์...", "フォントファイル..."),
+    "font_loading": ("Loading fonts...", "ဖောင့်များ ရှာနေသည်...", "กำลังโหลดฟอนต์...", "フォント読込中..."),
+    "font_count": ("{n} fonts", "ဖောင့် {n} ခု", "{n} ฟอนต์", "{n} フォント"),
     "choose_size": ("Choose Size (Inches)", "ဆိုဒ်ရွေးပါ (လက်မ)", "เลือกขนาด (นิ้ว)", "サイズ選択（インチ）"),
     "custom": ("Custom", "စိတ်ကြိုက်", "กำหนดเอง", "カスタム"),
     "add": ("Add", "ထည့်", "เพิ่ม", "追加"),
@@ -290,6 +344,11 @@ EXTRA = {
     "top_bottom": ("상 - 하", "上 - 下", "上 - 下"),
     "text_wm": ("텍스트 워터마크", "文字水印", "文字浮水印"),
     "enter_text": ("텍스트 입력", "输入文字", "輸入文字"),
+    "font_pick": ("글꼴 선택", "选择字体", "選擇字型"),
+    "font_search": ("글꼴 검색...", "搜索字体...", "搜尋字型..."),
+    "font_file": ("글꼴 파일 추가...", "添加字体文件...", "加入字型檔..."),
+    "font_loading": ("글꼴 불러오는 중...", "正在加载字体...", "正在載入字型..."),
+    "font_count": ("글꼴 {n}개", "{n} 个字体", "{n} 個字型"),
     "choose_size": ("크기 선택 (인치)", "选择尺寸（英寸）", "選擇尺寸（英寸）"),
     "custom": ("사용자 지정", "自定义", "自訂"),
     "add": ("추가", "添加", "新增"),
@@ -456,6 +515,17 @@ DEFAULTS = {
 }
 
 
+# logo position presets: name -> (x %, y %)   (0 = left/top edge, 100 = right/bottom edge)
+LOGO_POS = {
+    "Lower Middle": (50, 97),
+    "Upper Middle": (50, 3),
+    "Upper Right": (97, 3),
+    "Lower Right": (97, 97),
+    "Upper Left": (3, 3),
+    "Lower Left": (3, 97),
+}
+
+
 # ----------------------------------------------------------------- core
 def make_fb_icon(px=112):
     """Blue round 'f' icon drawn in code (no image file needed)."""
@@ -542,10 +612,16 @@ def parse_size(key):
 
 
 def load_font(name, px):
-    path = FONTS.get(name)
+    idx = 0
+    if name in FONTS:
+        path = FONTS[name]
+    elif name.startswith("file:"):          # a font file the user picked by hand
+        path = name[5:]
+    else:
+        path, idx = SYSTEM_FONTS.get(name, (None, 0))
     try:
         if path and os.path.exists(path):
-            return ImageFont.truetype(path, px)
+            return ImageFont.truetype(path, px, index=idx)
     except Exception:
         pass
     try:
@@ -896,6 +972,125 @@ class LicenseDialog(ctk.CTkToplevel):
             self.msg.configure(text=self.app.t(LIC_MSG.get(st, "lic_bad")), text_color="#e05050")
 
 
+class FontPicker(ctk.CTkToplevel):
+    """Every font installed on this computer, with search + live preview.
+    Clicking a font applies it straight away to the text watermark."""
+
+    def __init__(self, app):
+        super().__init__(app)
+        self.app = app
+        self.names = []
+        self._img = None
+        self.title(app.t("font_pick"))
+        self.configure(fg_color=PANEL)
+        self.protocol("WM_DELETE_WINDOW", self.destroy)
+        w, h = 460, 640
+        try:
+            x = app.winfo_x() + max(0, (app.winfo_width() - w) // 2)
+            y = app.winfo_y() + max(0, (app.winfo_height() - h) // 3)
+        except Exception:
+            x, y = 200, 80
+        self.geometry(f"{w}x{h}+{x}+{y}")
+        self.minsize(380, 460)
+
+        ctk.CTkLabel(self, text=app.t("font_pick"),
+                     font=ctk.CTkFont(size=18, weight="bold")).pack(pady=(18, 8))
+        self.q = tk.StringVar()
+        self.q.trace_add("write", lambda *a: self.fill())
+        self.search = ctk.CTkEntry(self, textvariable=self.q, placeholder_text=app.t("font_search"),
+                                   height=34, corner_radius=17, fg_color=ROW, border_width=0)
+        self.search.pack(fill="x", padx=20, pady=(0, 8))
+
+        # bottom widgets are packed first so the list can use all the space left
+        bottom = ctk.CTkFrame(self, fg_color="transparent")
+        bottom.pack(side="bottom", fill="x", padx=20, pady=(6, 16))
+        app.btn(bottom, app.t("font_file"), self.add_file, 150, 34).pack(side="left")
+        app.btn(bottom, app.t("lic_close"), self.destroy, 90, 34).pack(side="right")
+        self.count = ctk.CTkLabel(self, text="", font=ctk.CTkFont(size=11), text_color="#888888")
+        self.count.pack(side="bottom", pady=(0, 2))
+        self.prev = ctk.CTkLabel(self, text="", height=96, corner_radius=14, fg_color=ROW)
+        self.prev.pack(side="bottom", fill="x", padx=20, pady=(8, 4))
+
+        box = ctk.CTkFrame(self, fg_color=ROW, corner_radius=14)
+        box.pack(fill="both", expand=True, padx=20)
+        sb = ctk.CTkScrollbar(box, fg_color="transparent")
+        sb.pack(side="right", fill="y", padx=(0, 4), pady=6)
+        self.lb = tk.Listbox(box, bg=ROW, fg=TEXT, selectbackground=app.accent, selectforeground=app.on_txt,
+                             highlightthickness=0, bd=0, relief="flat", activestyle="none",
+                             exportselection=False, font=("Helvetica", 14), yscrollcommand=sb.set)
+        self.lb.pack(side="left", fill="both", expand=True, padx=(10, 0), pady=8)
+        sb.configure(command=self.lb.yview)
+        self.lb.bind("<<ListboxSelect>>", self.on_select)
+
+        self.fill()
+        self.poll()
+        self.after(150, lambda: (self.lift(), self.search.focus_set()))
+
+    def poll(self):
+        """The scan runs in the background - refresh the list once it has finished."""
+        if not self.winfo_exists():
+            return
+        if FONT_SCAN_DONE.is_set():
+            self.fill()
+        else:
+            self.count.configure(text=self.app.t("font_loading"))
+            self.after(400, self.poll)
+
+    def fill(self):
+        cur = self.app.s["font"]
+        q = self.q.get().strip().lower()
+        self.names = [n for n in all_font_names() if q in n.lower()]
+        self.lb.delete(0, "end")
+        for n in self.names:
+            self.lb.insert("end", n)
+        if cur in self.names:
+            i = self.names.index(cur)
+            self.lb.selection_set(i)
+            self.lb.see(i)
+        if FONT_SCAN_DONE.is_set():
+            self.count.configure(text=self.app.t("font_count", n=len(self.names)))
+        self.preview(cur)
+
+    def on_select(self, _e=None):
+        sel = self.lb.curselection()
+        if sel:
+            name = self.names[sel[0]]
+            self.app.set_font(name)
+            self.preview(name)
+
+    def add_file(self):
+        p = filedialog.askopenfilename(parent=self, filetypes=[("Font", "*.ttf *.otf *.ttc *.otc")])
+        if not p:
+            return
+        try:
+            ImageFont.truetype(p, 20)
+        except Exception:
+            messagebox.showerror(APP_NAME, "Cannot open this font file.", parent=self)
+            return
+        self.app.set_font("file:" + p)
+        self.lb.selection_clear(0, "end")
+        self.preview("file:" + p)
+
+    def preview(self, name):
+        color = self.app.s["text_color"]
+        text = self.app.s["text_value"].strip() or "Aperture Studio  Abc 123"
+        bg = "#2b2b2b" if is_light(color) else "#e6e6e6"
+        try:
+            layer = text_layer(text, name, color, 44)
+            maxw = 400
+            if layer.width > maxw:
+                layer = layer.resize((maxw, max(1, int(layer.height * maxw / layer.width))), Image.LANCZOS)
+            if layer.height > 80:
+                layer = layer.resize((max(1, int(layer.width * 80 / layer.height)), 80), Image.LANCZOS)
+            canvas = Image.new("RGBA", (420, 96), bg)
+            canvas.alpha_composite(layer, ((420 - layer.width) // 2, (96 - layer.height) // 2))
+            self._img = ctk.CTkImage(light_image=canvas.convert("RGB"), dark_image=canvas.convert("RGB"),
+                                     size=(420, 96))
+            self.prev.configure(image=self._img, text="")
+        except Exception:
+            self.prev.configure(text=font_display(name))
+
+
 class TelegramDialog(ctk.CTkToplevel):
     """Modal window: bot token + chat ID used to send saved photos to Telegram."""
 
@@ -1221,12 +1416,6 @@ class App(ctk.CTk):
         super().__init__()
         ctk.set_appearance_mode("dark")
         self.title(APP_NAME)
-        if sys.platform == "win32":
-            try:
-                base = getattr(sys, "_MEIPASS", os.path.dirname(os.path.abspath(__file__)))
-                self.iconbitmap(os.path.join(base, "aperture.ico"))
-            except Exception:
-                pass
         self.after(400, self.center_title)
         self.geometry("1280x820")
         self.minsize(1020, 700)
@@ -1428,14 +1617,45 @@ class App(ctk.CTk):
         self.put(path, v)
         sl.set(v)
         self.set_val_text(val, fmt.format(v))
+        if path in (("logo", "x"), ("logo", "y")):
+            self.sync_logo_pos()
+        elif path in (("text", "x"), ("text", "y")):
+            self.sync_text_pos()
         if redraw:
             self.schedule()
+
+    def on_logo_pos(self, name):
+        """Move the logo to one of the preset positions."""
+        x, y = LOGO_POS[name]
+        self.set_value(("logo", "x"), x, redraw=False)
+        self.set_value(("logo", "y"), y)
+
+    def sync_logo_pos(self):
+        """Show the matching preset name, or 'Custom' if the sliders were moved by hand."""
+        cur = (self.s["logo"]["x"], self.s["logo"]["y"])
+        name = next((n for n, xy in LOGO_POS.items() if xy == cur), None)
+        self.logo_pos_menu.set(name or self.t("custom"))
+
+    def on_text_pos(self, name):
+        """Move the text watermark to one of the preset positions."""
+        x, y = LOGO_POS[name]
+        self.set_value(("text", "x"), x, redraw=False)
+        self.set_value(("text", "y"), y)
+
+    def sync_text_pos(self):
+        cur = (self.s["text"]["x"], self.s["text"]["y"])
+        name = next((n for n, xy in LOGO_POS.items() if xy == cur), None)
+        self.text_pos_menu.set(name or self.t("custom"))
 
     def on_slider(self, path, v):
         v = round(float(v))
         self.put(path, v)
         sl, val, fmt, lo, hi = self.sliders[path]
         self.set_val_text(val, fmt.format(v))
+        if path in (("logo", "x"), ("logo", "y")):
+            self.sync_logo_pos()
+        elif path in (("text", "x"), ("text", "y")):
+            self.sync_text_pos()
         if path[0] == "adj":
             self.s["active_set"] = ""
             self.refresh_sets()
@@ -1528,6 +1748,14 @@ class App(ctk.CTk):
         self.b_logo_on = self.btn(r, "ON", lambda: self.toggle_on("logo"), 58)
         self.b_logo_on.pack(side="right")
         self.btn(r, "", self.choose_logo, 78, key="choose").pack(side="right", padx=6)
+        # logo position dropdown (Lower Middle / Upper Middle / Upper Right / ...)
+        self.logo_pos_menu = ctk.CTkOptionMenu(left, values=list(LOGO_POS), height=34, corner_radius=12,
+                                               fg_color=self.accent, button_color=self.accent_h,
+                                               button_hover_color=self.accent_h, text_color=self.on_txt,
+                                               font=ctk.CTkFont(size=13),
+                                               dropdown_font=ctk.CTkFont(size=13),
+                                               command=self.on_logo_pos)
+        self.logo_pos_menu.pack(fill="x", pady=3)
         self.add_slider(left, "size", 1, 60, ("logo", "size"))
         self.add_slider(left, "left_right", 0, 100, ("logo", "x"))
         self.add_slider(left, "top_bottom", 0, 100, ("logo", "y"))
@@ -1541,16 +1769,31 @@ class App(ctk.CTk):
                                        height=34, corner_radius=17, fg_color=ROW, border_width=0)
         self.text_entry.pack(fill="x")
         r = self.row(left)
-        self.font_menu = ctk.CTkOptionMenu(r, values=list(FONTS), width=130, height=30, fg_color=GREY,
+        self.font_menu = ctk.CTkOptionMenu(r, values=list(FONTS), width=116, height=30, fg_color=GREY,
                                            button_color=GREY_H, command=self.on_font)
-        self.font_menu.set(self.s["font"])
+        self.font_menu.set(font_display(self.s["font"]))
         self.font_menu.pack(side="left")
+        # "Aa" button -> window with every font installed on this computer
+        self.b_fontpick = ctk.CTkButton(r, text="Aa", width=40, height=30, corner_radius=15, fg_color=GREY,
+                                        hover_color=GREY_H, font=ctk.CTkFont(size=13, weight="bold"),
+                                        command=self.open_font_picker)
+        self.b_fontpick.pack(side="left", padx=(6, 0))
+        self.font_win = None
+        self.after(300, self._font_poll)
         self.b_color = ctk.CTkButton(r, text="", width=30, height=30, corner_radius=15, border_width=2,
                                      border_color="#555555", fg_color=self.s["text_color"],
                                      hover_color=self.s["text_color"], command=self.pick_color)
         self.b_color.pack(side="left", padx=8)
         self.b_text_on = self.btn(r, "ON", lambda: self.toggle_on("text"), 58)
         self.b_text_on.pack(side="right")
+        # text position dropdown (same presets as the logo)
+        self.text_pos_menu = ctk.CTkOptionMenu(left, values=list(LOGO_POS), height=34, corner_radius=12,
+                                               fg_color=self.accent, button_color=self.accent_h,
+                                               button_hover_color=self.accent_h, text_color=self.on_txt,
+                                               font=ctk.CTkFont(size=13),
+                                               dropdown_font=ctk.CTkFont(size=13),
+                                               command=self.on_text_pos)
+        self.text_pos_menu.pack(fill="x", pady=3)
         self.add_slider(left, "size", 1, 40, ("text", "size"))
         self.add_slider(left, "left_right", 0, 100, ("text", "x"))
         self.add_slider(left, "top_bottom", 0, 100, ("text", "y"))
@@ -1683,6 +1926,8 @@ class App(ctk.CTk):
             v = self.get(path)
             sl.set(v)
             self.set_val_text(val, fmt.format(v))
+        self.sync_logo_pos()
+        self.sync_text_pos()
         self.set_on(self.b_border, self.s["mode"] == "border")
         self.set_on(self.b_bless, self.s["mode"] != "border")
         self.set_on(self.b_batch, self.s["proc"] == "batch")
@@ -1712,6 +1957,8 @@ class App(ctk.CTk):
         self.refresh_on()
         self.refresh_sizes()
         self.refresh_folder_texts()
+        self.sync_logo_pos()
+        self.sync_text_pos()
         self.update_nav()
         self.refresh_license_label()
         k, kw = self.status_state
@@ -1763,6 +2010,9 @@ class App(ctk.CTk):
         self.set_accent_vars(c)
         for sl, *_ in self.sliders.values():
             sl.configure(progress_color=c)
+        for m in (self.logo_pos_menu, self.text_pos_menu):
+            m.configure(fg_color=c, button_color=self.accent_h,
+                        button_hover_color=self.accent_h, text_color=self.on_txt)
         self.bar.configure(progress_color=c)
         for b in (self.b_start, self.b_save_next):
             b.configure(fg_color=c, hover_color=self.accent_h, text_color=self.on_txt)
@@ -1834,8 +2084,6 @@ class App(ctk.CTk):
         try:
             if sys.platform == "darwin":
                 subprocess.Popen(["open", root])
-            elif sys.platform == "win32":
-                os.startfile(root)
             webbrowser.open(MESSENGER_URL)
         except Exception:
             pass
@@ -1912,8 +2160,33 @@ class App(ctk.CTk):
         self.schedule()
 
     def on_font(self, v):
-        self.s["font"] = v
+        self.set_font(v)
+
+    def set_font(self, name):
+        self.s["font"] = name
+        try:
+            self.font_menu.set(font_display(name))
+        except Exception:
+            pass
         self.schedule()
+
+    def _font_poll(self):
+        """When the background font scan finishes, redraw so a saved system font shows up."""
+        if FONT_SCAN_DONE.is_set():
+            self.schedule()
+        else:
+            self.after(400, self._font_poll)
+
+    def open_font_picker(self):
+        if self.font_win is not None:
+            try:
+                if self.font_win.winfo_exists():
+                    self.font_win.lift()
+                    self.font_win.focus_force()
+                    return
+            except Exception:
+                pass
+        self.font_win = FontPicker(self)
 
     def pick_color(self):
         c = colorchooser.askcolor(color=self.s["text_color"])[1]
